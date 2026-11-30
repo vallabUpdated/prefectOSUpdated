@@ -428,6 +428,11 @@ PARSERS = {
     "loan_statement":  parse_loan_statement,
 }
 
+# ── EU documents (ESIS, SECCI, EUR payslip) — see eu_loan_extractors.py ──────
+import eu_loan_extractors as _eu                                  # noqa: E402
+TYPE_MARKERS[:0] = _eu.TYPE_MARKERS
+PARSERS.update(_eu.PARSERS)
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Entry point
@@ -458,6 +463,12 @@ def group_by_applicant(results: list[ExtractionResult]) -> dict[str, list[Extrac
             if other != key and key in names:
                 groups[other].extend(groups.pop(key))
                 break
+
+    # EU files: the unparsed documents (ID, statements, valuation) belong to the
+    # one applicant the information sheet names, not to a phantom second one.
+    if _eu.is_eu_file(results) and "unidentified" in groups and len(groups) == 2:
+        rest = groups.pop("unidentified")
+        next(iter(groups.values())).extend(rest)
     return groups
 
 
@@ -485,6 +496,9 @@ def cross_document_checks(results: list[ExtractionResult]) -> list[dict]:
 
 
 def _checks_for_one_applicant(results: list[ExtractionResult]) -> list[dict]:
+    if _eu.is_eu_file(results):
+        # An EU file has no sanction letter or FOIR; its own checks apply.
+        return _eu.checks_for_one_applicant(results)
     by_type: dict[str, ExtractionResult] = {}
     for r in results:
         by_type.setdefault(r.doc_type, r)

@@ -53,8 +53,8 @@ const SECTIONS = [
     id: "loan",
     label: "Loan Processing",
     icon: "◧",
-    desc: "Home · Vehicle · Mortgage · Personal",
-    count: "4 Products",
+    desc: "Home · Vehicle · Mortgage · Personal · EU",
+    count: "6 Products",
   },
   {
     id: "account",

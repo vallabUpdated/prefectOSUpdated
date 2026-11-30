@@ -1,0 +1,55 @@
+{
+  "_about": "Thresholds applied in code by policy_rules.py. These are the fictional lender's own limits - EU law sets no single DSTI or LTV figure. Edit the numbers here; keep 'text' in step with the clause file.",
+  "_currency": "EUR",
+  "_labels": {
+    "foir": "DSTI within the policy ceiling",
+    "ratio": "DSTI",
+    "emi": "Instalment",
+    "ltv": "Loan to value within the policy ceiling",
+    "principal": "Loan amount"
+  },
+  "foir": {
+    "source": "03_affordability_dsti.md",
+    "clause": "3.2",
+    "bands": [
+      {
+        "min": 0,
+        "max": 4000,
+        "ceiling_pct": 35,
+        "condition": "",
+        "text": "(a) net monthly income up to EUR 4,000 - DSTI must not exceed 35%",
+        "clause": "3.2"
+      },
+      {
+        "min": 4000.01,
+        "max": 1000000000000.0,
+        "ceiling_pct": 40,
+        "condition": "",
+        "text": "(b) net monthly income above EUR 4,000 - DSTI must not exceed 40%",
+        "clause": "3.2"
+      }
+    ]
+  },
+  "ltv": {
+    "source": "04_security_ltv_valuation.md",
+    "clause": "4.1",
+    "bands": [
+      {
+        "min": 0,
+        "max": 300000,
+        "ceiling_pct": 90,
+        "condition": "",
+        "text": "(a) loan amount up to EUR 300,000 - LTV up to 90%",
+        "clause": "4.1"
+      },
+      {
+        "min": 300000.01,
+        "max": 1000000000000.0,
+        "ceiling_pct": 80,
+        "condition": "",
+        "text": "(b) loan amount above EUR 300,000 - LTV up to 80%",
+        "clause": "4.1"
+      }
+    ]
+  }
+}

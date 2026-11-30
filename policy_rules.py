@@ -68,6 +68,23 @@ def _fmt_inr(value: float) -> str:
     return f"{'-' if neg else ''}{whole}.{frac}"
 
 
+def _wording(rules: dict):
+    """Money format and criterion names for the evidence lines.
+
+    Defaults are the Indian ones this module was written for. An authored
+    rules.json may set "_currency" ("EUR") and "_labels" so that a pack for
+    another jurisdiction reads "EUR 320,000.00" and "DSTI", not "3,20,000.00"
+    and "FOIR". Nothing else about selection or comparison changes.
+    """
+    currency = str(rules.get("_currency") or "").strip()
+    labels = {"foir": "FOIR within the policy ceiling", "ratio": "FOIR",
+              "emi": "EMI", "ltv": "Loan to value within the policy ceiling",
+              "principal": "Sanctioned",
+              **(rules.get("_labels") or {})}
+    fmt = (lambda v: f"{currency} {v:,.2f}") if currency else _fmt_inr
+    return fmt, labels
+
+
 # ── parsing bands out of policy prose ────────────────────────────────────────
 
 MIN_BAND_AMOUNT = 1000     # policies band on thousands, never on "5.3" or "two"
@@ -229,6 +246,7 @@ def apply_rules(rules: dict, facts: dict) -> list[dict]:
     who = facts.get("name") or ""
     tag = f"[{who}] " if who else ""
     out: list[dict] = []
+    _fmt_inr, L = _wording(rules)          # shadows the module default on purpose
 
     # ── FOIR: the band is chosen by income, then the ratio is compared ───────
     foir = rules.get("foir")
@@ -243,22 +261,22 @@ def apply_rules(rules: dict, facts: dict) -> list[dict]:
                 extra = (f"; a conditional band ({also[0]['condition']}) would "
                          f"allow {also[0]['ceiling_pct']:.0f}%" if also else "")
                 out.append(_check(
-                    f"{tag}FOIR within the policy ceiling",
+                    f"{tag}{L['foir']}",
                     status,
-                    f"EMI {_fmt_inr(emi)} / net {_fmt_inr(net)} = {ratio:.2f}% "
+                    f"{L['emi']} {_fmt_inr(emi)} / net {_fmt_inr(net)} = {ratio:.2f}% "
                     f"vs {ceiling:.0f}% ceiling (income selects band "
                     f"{band['text'].split()[0]}){extra}",
                     band.get("clause") or foir.get("clause", ""),
                     foir["source"], band["text"]))
             else:
                 out.append(_check(
-                    f"{tag}FOIR within the policy ceiling", "unverified",
-                    f"No FOIR band in the policy covers a net income of "
+                    f"{tag}{L['foir']}", "unverified",
+                    f"No {L['ratio']} band in the policy covers a net income of "
                     f"{_fmt_inr(net)}.", foir.get("clause", ""), foir["source"]))
         else:
-            missing = "net income" if not net else "EMI"
+            missing = "net income" if not net else L["emi"]
             out.append(_check(
-                f"{tag}FOIR within the policy ceiling", "unverified",
+                f"{tag}{L['foir']}", "unverified",
                 f"{missing} not available in the documents supplied.",
                 foir.get("clause", ""), foir["source"]))
 
@@ -272,8 +290,8 @@ def apply_rules(rules: dict, facts: dict) -> list[dict]:
                 ratio = principal / value * 100
                 status = "met" if ratio <= band["ceiling_pct"] else "not_met"
                 out.append(_check(
-                    f"{tag}Loan to value within the policy ceiling", status,
-                    f"Sanctioned {_fmt_inr(principal)} / property value "
+                    f"{tag}{L['ltv']}", status,
+                    f"{L['principal']} {_fmt_inr(principal)} / property value "
                     f"{_fmt_inr(value)} = {ratio:.2f}% against a "
                     f"{band['ceiling_pct']:.0f}% ceiling for band "
                     f"\"{band['text']}\".",
@@ -281,8 +299,8 @@ def apply_rules(rules: dict, facts: dict) -> list[dict]:
                     ltv["source"], band["text"]))
             elif band:
                 out.append(_check(
-                    f"{tag}Loan to value within the policy ceiling", "unverified",
-                    f"Sanctioned {_fmt_inr(principal)} selects band "
+                    f"{tag}{L['ltv']}", "unverified",
+                    f"{L['principal']} {_fmt_inr(principal)} selects band "
                     f"{band['text'].split()[0]}, ceiling "
                     f"{band['ceiling_pct']:.0f}%; no valuation in the file",
                     band.get("clause") or ltv.get("clause", ""),

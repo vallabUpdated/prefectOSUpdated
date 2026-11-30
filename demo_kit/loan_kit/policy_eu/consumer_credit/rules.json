@@ -1,0 +1,33 @@
+{
+  "_about": "Thresholds applied in code by policy_rules.py. These are the fictional lender's own limits - EU law sets no single DSTI or LTV figure. Edit the numbers here; keep 'text' in step with the clause file.",
+  "_currency": "EUR",
+  "_labels": {
+    "foir": "DSTI within the policy ceiling",
+    "ratio": "DSTI",
+    "emi": "Instalment",
+    "ltv": "Loan to value within the policy ceiling",
+    "principal": "Loan amount"
+  },
+  "foir": {
+    "source": "03_affordability_dsti.md",
+    "clause": "3.2",
+    "bands": [
+      {
+        "min": 0,
+        "max": 3000,
+        "ceiling_pct": 30,
+        "condition": "",
+        "text": "(a) net monthly income up to EUR 3,000 - DSTI must not exceed 30%",
+        "clause": "3.2"
+      },
+      {
+        "min": 3000.01,
+        "max": 1000000000000.0,
+        "ceiling_pct": 35,
+        "condition": "",
+        "text": "(b) net monthly income above EUR 3,000 - DSTI must not exceed 35%",
+        "clause": "3.2"
+      }
+    ]
+  }
+}
