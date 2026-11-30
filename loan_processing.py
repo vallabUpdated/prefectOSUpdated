@@ -134,6 +134,117 @@ LOAN_TYPES: list[dict[str, str]] = [
     {"id": "personal", "label": "Personal Loan", "icon": "P", "domain": "loan"},
 ]
 
+# ── European Union products ──────────────────────────────────────────────────
+# Same engine, EU rule set. The criteria below state what EU-level law requires
+# of every lender (Mortgage Credit Directive 2014/17/EU, Consumer Credit
+# Directive (EU) 2023/2225, EBA Guidelines on loan origination and monitoring
+# EBA/GL/2020/06). EU law sets NO single DSTI or LTV figure — those limits are
+# set by each Member State and by the lender — so the numbers come from the
+# policy pack named in "policy_path" below (clauses + rules.json), where a
+# credit officer can read and change them. The figures quoted in the prompts
+# are that pack's defaults, repeated so a run without the pack still has them.
+EU_POLICY_ROOT = "demo_kit/loan_kit/policy_eu"
+
+_EU_TAIL = """
+For every document in the set:
+  - identify the document type and who it belongs to,
+  - pull out the figures and dates that matter for this decision (amounts are
+    in EUR),
+  - flag anything missing, expired, inconsistent, or altered.
+
+Then assess eligibility against the criteria above and return one of
+ELIGIBLE / NOT_ELIGIBLE / NEEDS_REVIEW, with the specific evidence behind it and
+the rule each finding rests on. Never invent a value that is not in the
+documents - say what is missing instead. Do not use health data or any other
+special-category personal data in the assessment, even if a document shows it.
+"""
+
+DEFAULT_PROMPTS.update({
+    "eu_home": (
+        "You are assessing a HOME LOAN (residential mortgage credit to a "
+        "consumer) application in the EUROPEAN UNION from the supplied document "
+        "set.\n\n"
+        "Rules applied: Mortgage Credit Directive 2014/17/EU (MCD); EBA "
+        "Guidelines on loan origination and monitoring (EBA/GL/2020/06); the "
+        "lender's credit policy for the DSTI and LTV limits, which EU law leaves "
+        "to Member States and lenders.\n\n"
+        "Eligibility criteria:\n"
+        "  - Creditworthiness: income and regular expenses are evidenced by "
+        "documents (payslips, bank statements) and verified, and the assessment "
+        "does not rest on the property rising in value (MCD Art. 18 and 20).\n"
+        "  - Affordability: DSTI - total monthly debt service to net monthly "
+        "income - at or below the policy ceiling (35% up to EUR 4,000 net, 40% "
+        "above), and still serviceable if the borrowing rate rises by 2 "
+        "percentage points (EBA/GL/2020/06, sensitivity analysis).\n"
+        "  - Security: loan-to-value at or below the policy ceiling (90% for "
+        "loans up to EUR 300,000, 80% above), on a valuation by a competent "
+        "valuer who is independent of the sale and of the credit decision (MCD "
+        "Art. 19).\n"
+        "  - Pre-contractual information: a European Standardised Information "
+        "Sheet (ESIS) stating the APRC and the total amount to be repaid was "
+        "issued, and the borrower had at least 7 days to reflect before being "
+        "bound (MCD Art. 14).\n"
+        "  - Credit history: the credit register / database report shows no "
+        "unresolved arrears or default.\n"
+        "  - Customer due diligence: a valid, unexpired identity document, proof "
+        "of address, and documented source of funds for the borrower's own "
+        "contribution (EU anti-money-laundering rules).\n"
+        + _EU_TAIL
+    ),
+    "eu_consumer": (
+        "You are assessing a CONSUMER LOAN (unsecured personal credit) "
+        "application in the EUROPEAN UNION from the supplied document set.\n\n"
+        "Rules applied: Consumer Credit Directive (EU) 2023/2225 (CCD2), which "
+        "applies from 20 November 2026 and covers credit up to EUR 100,000; EBA "
+        "Guidelines on loan origination and monitoring (EBA/GL/2020/06); the "
+        "lender's credit policy for the DSTI limit, which EU law does not fix.\n\n"
+        "Eligibility criteria:\n"
+        "  - Creditworthiness: a thorough assessment on relevant and accurate "
+        "information about income and expenses, evidenced by documents; credit is "
+        "granted only where repayment is likely (CCD2 Art. 18).\n"
+        "  - Affordability: DSTI - all monthly credit instalments including this "
+        "one, to net monthly income - at or below the policy ceiling (30% up to "
+        "EUR 3,000 net, 35% above).\n"
+        "  - Pre-contractual information: a Standard European Consumer Credit "
+        "Information (SECCI) form stating the APR and the total amount payable "
+        "was given before the agreement, and it states the 14-day right of "
+        "withdrawal.\n"
+        "  - Credit history: the credit register / database report shows no "
+        "unresolved arrears, and the existing credit it lists matches what the "
+        "applicant declared.\n"
+        "  - Customer due diligence: a valid, unexpired identity document and "
+        "proof of address.\n"
+        "  - Salary credits in the bank statement match the payslips.\n\n"
+        "If the outcome is a refusal, say so plainly and list the reasons: the "
+        "consumer must be told, and may ask for a human review where the "
+        "assessment used automated processing.\n"
+        + _EU_TAIL
+    ),
+})
+
+LOAN_TYPES += [
+    {"id": "eu_home",     "label": "Home Loan (EU)",     "icon": "E", "domain": "loan",
+     "policy_path": EU_POLICY_ROOT + "/mortgage_credit"},
+    {"id": "eu_consumer", "label": "Consumer Loan (EU)", "icon": "C", "domain": "loan",
+     "policy_path": EU_POLICY_ROOT + "/consumer_credit"},
+]
+
+
+def type_policy_path(type_id: str) -> str:
+    """The rule book a product carries with it, if it has one and it exists.
+
+    A product bound to a jurisdiction must not be assessed against another
+    jurisdiction's manual, so this wins over the workspace-wide pack set in
+    Settings. Returns "" for products without one.
+    """
+    spec = next((t for t in LOAN_TYPES if t["id"] == type_id), None) or {}
+    rel = spec.get("policy_path") or ""
+    if not rel:
+        return ""
+    p = Path(__file__).resolve().parent / rel
+    return str(p) if p.is_dir() else ""
+
+
 # ── Account processing ───────────────────────────────────────────────────────
 # Same engine, different document sets. CSV statement exports are parsed and
 # totalled in code (loan_extractors.parse_csv_statement), so the statement box
@@ -953,7 +1064,7 @@ def start_job(loan_type: str, input_path: str, output_path: str,
 
     # A configured pack must exist before the run starts — failing here is a
     # form error the operator can fix, rather than a silent miss mid-run.
-    policy_path = (policy_path or "").strip()
+    policy_path = type_policy_path(loan_type) or (policy_path or "").strip()
     if policy_path and not Path(policy_path).expanduser().exists():
         raise LoanConfigError(f"Policy pack not found: {policy_path}")
 

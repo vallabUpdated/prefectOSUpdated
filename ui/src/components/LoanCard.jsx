@@ -60,6 +60,8 @@ const THEME_CLASS = {
   vehicle: "theme-vehicle",
   mortgage: "theme-mortgage",
   personal: "theme-personal",
+  eu_home: "theme-home",
+  eu_consumer: "theme-personal",
   statement: "theme-statement",
   account_statement: "theme-statement",
   kyc: "theme-kyc",
@@ -80,6 +82,9 @@ const SAMPLE_BUNDLE = {
   vehicle: "vehicle_loan_negative",
   mortgage: "mortgage_loan_negative",
   personal: "personal_loan_negative",
+  // EU packs live beside bundles/ (build_kit.py wipes bundles/ on every run).
+  eu_home: "bundles_eu/eu_home_loan_negative",
+  eu_consumer: "bundles_eu/eu_consumer_loan_negative",
   statement: "account_statement_csv",
   account_statement: "account_statement_csv",
   kyc: "kyc_set",
@@ -131,6 +136,18 @@ const PRODUCT_ICONS = {
   ),
   statement: statementSvg,
   account_statement: statementSvg,
+  eu_home: (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+      <path d="M15.5 11.2a4 4 0 1 0 0 5.6M8.5 13h5M8.5 15h4" />
+    </svg>
+  ),
+  eu_consumer: (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="10" />
+      <path d="M16 8.5a5 5 0 1 0 0 7M7 11h6M7 13.5h5" />
+    </svg>
+  ),
   kyc: (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
@@ -213,7 +230,7 @@ export default function LoanCard({ box, actions, fxRate }) {
   const handleUsePreset = async () => {
     const bundle = SAMPLE_BUNDLE[box.loanType] || "home_loan_positive";
     actions.setField(box.loanType, "inputPath",
-                     `${SAMPLE_ROOT}/bundles/${bundle}`);
+                     `${SAMPLE_ROOT}/${bundle.includes("/") ? bundle : `bundles/${bundle}`}`);
     actions.setField(box.loanType, "outputPath",
                      `${SAMPLE_ROOT}/output/${box.loanType}`);
     // Create the output folder now, so "📂 Browse…" can open it and the
