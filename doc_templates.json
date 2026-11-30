@@ -4,13 +4,17 @@
       "doc_type": "application_form",
       "label": "Loan application form",
       "required_keywords": [
-        "loan application"
+        "loan application | ಸಾಲದ ಅರ್ಜಿ | ಸಾಲ ಅರ್ಜಿ"
       ],
       "any_keywords": [
         "applicant name",
         "loan amount",
         "tenure",
-        "product applied"
+        "product applied",
+        "ಅರ್ಜಿದಾರರ ಹೆಸರು",
+        "ಸಾಲದ ಮೊತ್ತ",
+        "ಮರುಪಾವತಿ ಅವಧಿ",
+        "ಸಾಲದ ವಿಧ"
       ],
       "min_any": 2,
       "min_pages": 1,
@@ -25,7 +29,12 @@
         "income tax department",
         "aadhaar",
         "unique identification",
-        "passport"
+        "passport",
+        "ಆಧಾರ್",
+        "ಭಾರತೀಯ ವಿಶಿಷ್ಟ ಗುರುತು ಪ್ರಾಧಿಕಾರ",
+        "ಆದಾಯ ತೆರಿಗೆ ಇಲಾಖೆ",
+        "ಶಾಶ್ವತ ಖಾತೆ ಸಂಖ್ಯೆ",
+        "ಪಾಸ್‌ಪೋರ್ಟ್"
       ],
       "min_any": 1,
       "max_pages": 4
@@ -41,7 +50,14 @@
         "net pay",
         "form 16",
         "income tax return",
-        "total income"
+        "total income",
+        "ವೇತನ ಚೀಟಿ",
+        "ಸಂಬಳದ ಚೀಟಿ",
+        "ಒಟ್ಟು ವೇತನ",
+        "ನಿವ್ವಳ ವೇತನ",
+        "ಆದಾಯ ತೆರಿಗೆ ರಿಟರ್ನ್",
+        "ಒಟ್ಟು ಆದಾಯ",
+        "ಆದಾಯ ಪ್ರಮಾಣ ಪತ್ರ"
       ],
       "min_any": 1,
       "max_pages": 20
@@ -56,7 +72,13 @@
         "property schedule",
         "conveyance",
         "khata",
-        "encumbrance"
+        "encumbrance",
+        "ಕ್ರಯ ಪತ್ರ",
+        "ಕ್ರಯದ ಕರಾರು",
+        "ಸ್ವತ್ತಿನ ಷೆಡ್ಯೂಲ್",
+        "ಖಾತಾ",
+        "ಋಣಭಾರ",
+        "ಚಕ್ಕುಬಂದಿ"
       ],
       "min_any": 1,
       "max_pages": 60
@@ -65,14 +87,18 @@
       "doc_type": "bank_statement",
       "label": "Bank account statement",
       "required_keywords": [
-        "statement"
+        "statement | ಸ್ಟೇಟ್‌ಮೆಂಟ್ | ಖಾತೆ ವಿವರಣೆ"
       ],
       "any_keywords": [
         "opening balance",
         "closing balance",
         "ifsc",
         "account number",
-        "transaction"
+        "transaction",
+        "ಆರಂಭಿಕ ಶಿಲ್ಕು",
+        "ಅಂತಿಮ ಶಿಲ್ಕು",
+        "ಖಾತೆ ಸಂಖ್ಯೆ",
+        "ವಹಿವಾಟು"
       ],
       "min_any": 2,
       "max_pages": 60
@@ -81,13 +107,17 @@
       "doc_type": "kyc_form",
       "label": "KYC form",
       "required_keywords": [
-        "kyc"
+        "kyc | ಕೆವೈಸಿ"
       ],
       "any_keywords": [
         "know your customer",
         "customer identification",
         "date of birth",
-        "address proof"
+        "address proof",
+        "ನಿಮ್ಮ ಗ್ರಾಹಕರನ್ನು ತಿಳಿಯಿರಿ",
+        "ಗ್ರಾಹಕರ ಗುರುತು",
+        "ಜನ್ಮ ದಿನಾಂಕ",
+        "ವಿಳಾಸ ಪುರಾವೆ"
       ],
       "min_any": 1,
       "max_pages": 10

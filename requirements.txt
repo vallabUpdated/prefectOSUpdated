@@ -20,6 +20,8 @@ pdfplumber>=0.11
 pypdf>=4.0                  # PDF fallback in email_validation.py / loan_processing.py
 pandas>=2.0                 # batch_ingest/extractor.py
 chromadb>=1.0               # rag_pipeline.py
+# Kannada / Indic documents and scans (doc_text.py) use two SYSTEM programs, not pip packages:
+#   sudo apt install poppler-utils tesseract-ocr tesseract-ocr-kan
 
 # ---- Email intake (email_ingest.py / email_validation.py) ----
 google-auth>=2.0            # oauth_google mailboxes (service-account XOAUTH2)

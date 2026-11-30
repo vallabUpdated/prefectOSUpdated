@@ -341,18 +341,22 @@ AUTO_PRODUCT = "auto"
 # Words in a subject line that name a product. Checked longest-first so
 # "loan against property" is not read as a personal loan by accident.
 PRODUCT_SUBJECT_HINTS: dict[str, tuple[str, ...]] = {
-    "mortgage": ("loan against property", "mortgage", "lap "),
-    "home_loan": ("home loan", "housing loan", "home"),
+    "mortgage": ("loan against property", "mortgage", "lap ",
+                 "ಅಡಮಾನ ಸಾಲ", "ಆಸ್ತಿ ಮೇಲಿನ ಸಾಲ"),
+    "home_loan": ("home loan", "housing loan", "home",
+                  "ಗೃಹ ಸಾಲ", "ಮನೆ ಸಾಲ", "ವಸತಿ ಸಾಲ"),
     "vehicle_loan": ("vehicle loan", "vehicle", "car loan", "auto loan",
-                     "two wheeler", "two-wheeler", "car"),
-    "personal_loan": ("personal loan", "personal"),
-    "kyc": ("kyc", "know your customer"),
-    "statement": ("statement",),
+                     "two wheeler", "two-wheeler", "car",
+                     "ವಾಹನ ಸಾಲ", "ಕಾರು ಸಾಲ", "ದ್ವಿಚಕ್ರ ವಾಹನ"),
+    "personal_loan": ("personal loan", "personal", "ವೈಯಕ್ತಿಕ ಸಾಲ"),
+    "kyc": ("kyc", "know your customer", "ಕೆವೈಸಿ"),
+    "statement": ("statement", "ಸ್ಟೇಟ್ಮೆಂಟ್", "ಖಾತೆ ವಿವರಣೆ"),
 }
 
 
 def product_from_subject(subject: str, known: set[str]) -> str | None:
-    low = f" {(subject or '').lower()} "
+    # joiners removed so a Kannada product name matches however it was typed
+    low = f" {(subject or '').lower()} ".replace("\u200c", "").replace("\u200d", "")
     best: tuple[int, str] | None = None
     for product, hints in PRODUCT_SUBJECT_HINTS.items():
         if product not in known:
