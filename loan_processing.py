@@ -48,6 +48,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import doc_text
 from batch_ingest import report_i18n as _ri18n
 from batch_ingest.report_i18n import L, LH
 
@@ -305,7 +306,10 @@ TEXT_SUFFIXES  = {".txt", ".md", ".json", ".csv", ".log", ".eml", ".htm", ".html
 PDF_SUFFIXES   = {".pdf"}
 DOCX_SUFFIXES  = {".docx"}
 EXCEL_SUFFIXES = {".xlsx", ".xls"}
-SUPPORTED = TEXT_SUFFIXES | PDF_SUFFIXES | DOCX_SUFFIXES | EXCEL_SUFFIXES
+# Scans and photographs are read by OCR (doc_text.py). They are accepted only when
+# OCR is installed on this machine — otherwise they stay "unsupported", as before.
+IMAGE_SUFFIXES = doc_text.IMAGE_SUFFIXES if doc_text.ocr_available() else set()
+SUPPORTED = TEXT_SUFFIXES | PDF_SUFFIXES | DOCX_SUFFIXES | EXCEL_SUFFIXES | IMAGE_SUFFIXES
 
 SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".idea", ".vscode"}
 
@@ -347,13 +351,27 @@ def extract_text(path: Path) -> tuple[str, str]:
                     return "", ("no PDF reader installed — "
                                 "pip install pdfplumber (or pypdf)")
                 reader = PdfReader(str(path))
-                return "\n\n".join((pg.extract_text() or "") for pg in reader.pages), ""
+                text = "\n\n".join((pg.extract_text() or "") for pg in reader.pages)
+                if doc_text.is_indic(text):
+                    return doc_text.read_indic_pdf(path)
+                return text, ""
             with pdfplumber.open(str(path)) as pdf:
                 pages = [(pg.extract_text() or "") for pg in pdf.pages]
             text = "\n\n".join(pages).strip()
             if not text:
-                return "", "PDF has no extractable text layer (scanned image?)"
+                # a scan: no text layer at all — OCR it if OCR is installed
+                ocr, why = doc_text.ocr_pdf(path)
+                if ocr:
+                    return ocr, ""
+                return "", f"PDF has no extractable text layer (scanned image?) — {why}"
+            if doc_text.is_indic(text):
+                # Kannada and other Indic scripts: the glyph-by-glyph reader above
+                # scrambles them, so re-read with one that does not (see doc_text.py)
+                return doc_text.read_indic_pdf(path)
             return text, ""
+
+        if suffix in doc_text.IMAGE_SUFFIXES:
+            return doc_text.ocr_image(path)
 
         if suffix in DOCX_SUFFIXES:
             try:
@@ -635,7 +653,8 @@ def _exception_message(job: "LoanJob", entry: dict) -> str:
                 f"OPERATOR PROMPT:\n{job.prompt}\n\n"
                 f"No deterministic parser matched this document's layout, so it "
                 f"is given to you in full.\n\n"
-                f"--- DOCUMENT: {entry['document']} ---\n{entry['full_text']}")
+                f"--- DOCUMENT: {entry['document']} ---\n{entry['full_text']}"
+                + doc_text.language_note(entry["full_text"]))
     return (f"MODE: DOCUMENT\n\n"
             f"OPERATOR PROMPT:\n{job.prompt}\n\n"
             f"A deterministic parser read this document and reconciled every "
@@ -680,7 +699,8 @@ def _document_message(job: "LoanJob", doc: "DocResult", body: str,
             f"OPERATOR PROMPT:\n{job.prompt}\n\n"
             f"PLAN FOR THIS DOCUMENT:\n{json.dumps(entry, indent=2)}\n\n"
             f"--- DOCUMENT: {doc.name} ---\n{body}"
-            + ("\n\n[document truncated for length]" if truncated else ""))
+            + ("\n\n[document truncated for length]" if truncated else "")
+            + doc_text.language_note(body))
 
 
 def _assessment_message(job: "LoanJob", findings: list[dict],
