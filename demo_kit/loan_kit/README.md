@@ -103,8 +103,10 @@ input path, so it works for a client's own folder too, not just the kit.
 The same click sets the output path to `demo_kit/loan_kit/output/<box>` and
 creates the folder, so **📂 Browse…** opens it and the operator can see where
 the reports will land before starting. Each run then writes its own
-`<timestamp>_<type>/` folder there, holding `eligibility_report.json`, `.md`
-and `.html`. Demo artifacts stay beside the documents that produced them and
+`<timestamp>_<type>/` folder there, holding the Detailed and Summary reports as HTML and PDF
+(`Loan_Document_Processing_Report_Detailed_<date>.html` / `.pdf`,
+`..._Summary_<date>.html` / `.pdf`) beside the sealed
+`eligibility_report.json` and `.md`. Demo artifacts stay beside the documents that produced them and
 are git-ignored; delete `demo_kit/loan_kit/output/` to reset between clients.
 
 ## A 17-minute demo

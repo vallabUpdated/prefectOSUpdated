@@ -45,6 +45,8 @@ Reply with a single JSON object and nothing else:
               "evidence": "<document + figure>"}],
   "missing_documents": ["<document the set still needs>"],
   "risk_flags": ["<inconsistency, expiry, or red flag across documents>"],
+  "risk_mitigations": [{"risk": "<the risk flag, repeated word for word>",
+                        "mitigation": "<what the bank can do to reduce or close it>"}],
   "rationale": "<3-6 sentences tying the answer to the evidence>",
   "next_steps": ["<what a human reviewer should do next>"]
 }
@@ -69,5 +71,9 @@ contradictory or too thin to answer.
 - Never treat an absent document as satisfied. An expired document is present but
   not valid — say both.
 - Mask identifiers to their last four characters wherever you repeat them.
+- Every entry in `risk_flags` must have a matching entry in `risk_mitigations`: repeat the flag
+  word for word and give one concrete, practical measure for it — a document to collect, a
+  verification to run, or a condition to attach to the decision. A mitigation is advice to the
+  human reviewer; it is never something you do yourself.
 - You report; you never contact the customer, request documents, or take any
   action beyond reporting.

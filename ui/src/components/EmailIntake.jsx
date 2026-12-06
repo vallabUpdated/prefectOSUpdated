@@ -140,7 +140,13 @@ function IntakeResult({ sel, fxRate }) {
       {r.status === "completed" && (
         <div className="ei-reports">
           <a className="lc-link-chip lc-link-chip-primary" target="_blank" rel="noreferrer"
-             href={`${API}/email/intake/${sel.intake_id}/report?kind=html`}>📄 HTML Report</a>
+             href={`${API}/email/intake/${sel.intake_id}/report?kind=html&variant=summary`}>📋 Summary Report</a>
+          <a className="lc-link-chip" target="_blank" rel="noreferrer"
+             href={`${API}/email/intake/${sel.intake_id}/report?kind=pdf&variant=summary`}>Summary PDF</a>
+          <a className="lc-link-chip lc-link-chip-primary" target="_blank" rel="noreferrer"
+             href={`${API}/email/intake/${sel.intake_id}/report?kind=html&variant=detailed`}>📄 Detailed Report</a>
+          <a className="lc-link-chip" target="_blank" rel="noreferrer"
+             href={`${API}/email/intake/${sel.intake_id}/report?kind=pdf&variant=detailed`}>Detailed PDF</a>
           <a className="lc-link-chip" target="_blank" rel="noreferrer"
              href={`${API}/email/intake/${sel.intake_id}/report?kind=md`}>📝 Markdown</a>
           <a className="lc-link-chip" target="_blank" rel="noreferrer"

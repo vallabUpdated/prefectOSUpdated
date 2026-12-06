@@ -8,6 +8,7 @@ uvicorn
 python-multipart
 python-dotenv
 pdfplumber
+reportlab        # PDF versions of the Detailed and Summary reports (loan_reports.py)
 pandas
 openpyxl
 anthropic

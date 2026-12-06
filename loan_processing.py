@@ -20,9 +20,13 @@ Everything is streamed to the UI as SSE events (`doc_started`, `doc_completed`,
 
     <output_path>/processing_plan.json     the Planning Agent's plan
     <output_path>/documents/<doc>.json     per-document findings
-    <output_path>/eligibility_report.json  structured decision
+    <output_path>/eligibility_report.json  structured decision (the sealed record)
     <output_path>/eligibility_report.md    readable decision
-    <output_path>/eligibility_report.html  printable report (batch-report styling)
+    <output_path>/<Report_Name>_Detailed_<date>.html / .pdf   full report
+    <output_path>/<Report_Name>_Summary_<date>.html  / .pdf   missing documents,
+                                           risk mitigations and the score out of 100
+  where <Report_Name> follows the suite, e.g. Loan_Document_Processing_Report
+  (see loan_reports.py for naming, the Summary report, the score and PDF output).
     <output_path>/summary.json             job manifest (paths, prompt, tokens)
 
 The LLM provider follows the same config as the orchestrator pipeline
@@ -1210,14 +1214,23 @@ def _execute_deterministic(job: LoanJob, team: AgentTeam, t0: float) -> None:
 
 
 def _write_reports(job: LoanJob, report: dict) -> None:
-    path = Path(job.run_dir) / "eligibility_report.json"
+    """Seal the JSON record, then render every report from it: Markdown, and
+    the Detailed and Summary reports as HTML and PDF (loan_reports.py)."""
+    import loan_reports as R
+    run_dir = Path(job.run_dir)
+    R.enrich(job, report)          # name, date, score, file names — before sealing
+    path = run_dir / "eligibility_report.json"
     _write_json(path, report)
-    _write_text(Path(job.run_dir) / "eligibility_report.md",
-                _render_markdown(job, report))
-    _write_text(Path(job.run_dir) / "eligibility_report.html",
-                _render_html(job, report))
+    _write_text(run_dir / "eligibility_report.md", _render_markdown(job, report))
+    renderers = {"detailed": _render_html, "summary": R.render_summary_html}
+    for variant, files in report["report_files"].items():
+        try:
+            _write_text(run_dir / files["html"], renderers[variant](job, report))
+        except Exception as exc:                                  # noqa: BLE001
+            log.warning("[%s] %s HTML report not written: %s", job.job_id, variant, exc)
+        R.write_pdf(job, report, variant, run_dir / files["pdf"])
     job.report_path = str(path)
-    _write_json(Path(job.run_dir) / "summary.json", {
+    _write_json(run_dir / "summary.json", {
         **job.snapshot(), "prompt": job.prompt,
         "elapsed_s": report["elapsed_s"],
     })
@@ -1372,20 +1385,7 @@ def _execute_ai_first(job: LoanJob, team: AgentTeam, t0: float) -> None:
         "elapsed_s": job.elapsed_s,
         "generated_at": datetime.now().isoformat(),
     }
-    report_path = Path(job.run_dir) / "eligibility_report.json"
-    _write_json(report_path, report)
-    _write_text(Path(job.run_dir) / "eligibility_report.md",
-                _render_markdown(job, report))
-    _write_text(Path(job.run_dir) / "eligibility_report.html",
-                _render_html(job, report))
-    job.report_path = str(report_path)
-
-    _write_json(Path(job.run_dir) / "summary.json", {
-        **job.snapshot(),
-        "prompt": job.prompt,
-        "elapsed_s": report["elapsed_s"],
-    })
-
+    _write_reports(job, report)
     _finish(job, "completed", job.error)
 
 
@@ -1464,10 +1464,11 @@ def _write_text(path: Path, text: str) -> None:
 
 
 def _render_markdown(job: LoanJob, report: dict) -> str:
-    doc_title, verdict_word = report_titles(job)
+    _, verdict_word = report_titles(job)
+    doc_title = report.get("report_name") or report_name(job)
     bank = report.get("bank_name") or ""
     lines = [
-        f"# {job.loan_label} — {doc_title.lower()}",
+        f"# {doc_title} — {job.loan_label} · {report.get('report_date') or ''}".rstrip(" ·"),
         "",
         *([f"**{bank}** · Governed loan document processing", ""] if bank else []),
         f"- **Job**: `{job.job_id}`",
@@ -1557,7 +1558,7 @@ def _render_markdown(job: LoanJob, report: dict) -> str:
         lines.append("")
 
     lines += ["---", "",
-              f"{bank + ' — ' if bank else ''}{job.loan_label} {doc_title.lower()}, "
+              f"{bank + ' — ' if bank else ''}{doc_title} ({job.loan_label}), "
               f"generated {report.get('generated_at', '')}. For internal credit "
               f"review only.",
               f"Written to `{job.run_dir or job.output_path}`.", ""]
@@ -1609,6 +1610,7 @@ def normalise_assessment(assessment: Any) -> dict:
         "findings": a.get("findings") or [],
         "missing_documents": a.get("missing_documents") or [],
         "risk_flags": a.get("risk_flags") or [],
+        "risk_mitigations": a.get("risk_mitigations") or [],
         "rationale": a.get("rationale") or "",
         "next_steps": a.get("next_steps") or [],
     }
@@ -1629,6 +1631,21 @@ def report_titles(job: "LoanJob") -> tuple[str, str]:
     return "Eligibility report", "Decision"
 
 
+def report_name(job: "LoanJob") -> str:
+    """The name on the report and in its file names, taken from the suite that
+    produced it: every loan product is a "Loan Document Processing Report";
+    account suites are named after their box ("KYC Document Processing Report")."""
+    if job.domain == "account":
+        base = re.sub(r"\s*processing\s*$", "", job.loan_label or "", flags=re.I).strip()
+        return f"{base or 'Account'} Document Processing Report"
+    return "Loan Document Processing Report"
+
+
+def report_sha(report: dict) -> str:
+    return hashlib.sha256(
+        json.dumps(report, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
 def _esc(value: Any) -> str:
     return (str("" if value is None else value)
             .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -1642,15 +1659,76 @@ def _fmt_dt(iso: str) -> str:
         return iso or "—"
 
 
+def report_css(colour: str) -> str:
+    """The document styling shared by the Detailed and Summary reports."""
+    return f""":root{{--ink:#1B2431;--rule:#D5DDE9;--faint:#F3F6FA;--muted:#66707F;--stamp:{colour}}}
+*{{box-sizing:border-box;margin:0}}
+body{{font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  color:var(--ink);background:#fff;max-width:920px;margin:0 auto;padding:32px 28px}}
+.mono,.num{{font-family:ui-monospace,"Cascadia Mono","SF Mono",Menlo,Consolas,monospace}}
+.small{{font-size:12px}}.muted{{color:var(--muted)}}
+header{{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;
+  border-bottom:3px double var(--ink);padding-bottom:18px;margin-bottom:22px}}
+.eyebrow{{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}}
+h1{{font-size:22px;margin-top:2px}} h1 .mono{{font-size:19px}}
+h2{{font-size:12px;letter-spacing:.14em;text-transform:uppercase;
+  margin:26px 0 8px;color:var(--muted)}}
+.stamp{{border:3px solid var(--stamp);color:var(--stamp);border-radius:8px;
+  padding:8px 16px;text-align:center;transform:rotate(-4deg);flex-shrink:0;
+  font-weight:800;letter-spacing:.12em;font-size:15px;max-width:230px}}
+.stamp small{{display:block;font-weight:400;letter-spacing:0;font-size:10.5px;
+  text-transform:none;margin-top:3px}}
+.fields{{display:grid;grid-template-columns:repeat(3,1fr);gap:0;border:1px solid var(--rule)}}
+.f{{padding:8px 12px;border-right:1px solid var(--rule);border-bottom:1px solid var(--rule)}}
+.f:nth-child(3n){{border-right:none}}
+.f b{{display:block;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--muted);font-weight:600}}
+table.grid{{width:100%;border-collapse:collapse;font-size:13px}}
+.grid th{{text-align:left;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--muted);border-bottom:2px solid var(--ink);padding:6px 8px}}
+.grid td{{padding:6px 8px;border-bottom:1px solid var(--rule);vertical-align:top}}
+.grid .num{{text-align:right;white-space:nowrap}}
+.grid tr.rep td{{background:#FBF4E3}}
+.narr{{max-width:360px}}
+.findings{{border:1px solid var(--rule)}}
+.finding{{padding:10px 12px;border-bottom:1px solid var(--rule)}}
+.finding:last-child{{border-bottom:none}}
+.finding-label{{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:3px}}
+.finding-value{{font-size:13px;line-height:1.5}}
+.finding-basis{{font-size:12px;line-height:1.45;color:#3B4252;margin-top:4px}}
+.ok{{color:#1E6B4E;font-weight:700}}.x{{color:#A33B2E;font-weight:700}}
+.warn{{color:#8A5A00;font-weight:700}}
+.figs{{display:flex;gap:0;border:1px solid var(--rule);margin-top:6px}}
+.figs div{{flex:1;padding:10px 14px;border-right:1px solid var(--rule)}}
+.figs div:last-child{{border-right:none}}
+.figs b{{display:block;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--muted);font-weight:600}}
+.figs span{{font-size:16px}}
+.rationale{{background:var(--faint);border-left:3px solid var(--stamp);
+  padding:12px 14px;margin-top:6px}}
+ul.pts{{margin:4px 0 0 18px}} ul.pts li{{padding:2px 0}}
+footer{{margin-top:30px;border-top:1px dashed var(--ink);padding-top:12px;
+  font-size:11.5px;color:var(--muted)}}
+footer .mono{{word-break:break-all;color:var(--ink)}}
+@media print{{body{{padding:0}}.stamp{{transform:rotate(-4deg)}}}}"""
+
+
+_DETAILED_CSS = ".sub{font-size:13px;margin-top:3px}"
+
+
 def _render_html(job: LoanJob, report: dict) -> str:
     a = normalise_assessment(report.get("assessment"))
-    doc_title, verdict_word = report_titles(job)
+    _, verdict_word = report_titles(job)
+    doc_title = report.get("report_name") or report_name(job)
+    report_date = report.get("report_date") or _fmt_dt(report.get("generated_at", ""))
+    import loan_reports as R
+    score = report.get("score") if "score" in report else R.compute_score(
+        report.get("assessment"), report)
     decision = a["outcome"] or (job.decision or "NEEDS_REVIEW").upper()
     colour, stamp_text, stamp_sub = _STAMP.get(
         decision, ("#66707F", decision or "NO DECISION", "No structured decision was returned"))
     applicant = a["subject"]
-    payload_sha = hashlib.sha256(
-        json.dumps(report, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+    payload_sha = report_sha(report)
 
     # ── criteria ────────────────────────────────────────────────────────────
     crit_rows = ""
@@ -1786,64 +1864,18 @@ def _render_html(job: LoanJob, report: dict) -> str:
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{_esc(doc_title)} — {_esc(job.loan_label)} · {_esc(applicant)}</title>
+<title>{_esc(doc_title)} — Detailed · {_esc(job.loan_label)} · {_esc(applicant)} · {_esc(report_date)}</title>
 <style>
-:root{{--ink:#1B2431;--rule:#D5DDE9;--faint:#F3F6FA;--muted:#66707F;--stamp:{colour}}}
-*{{box-sizing:border-box;margin:0}}
-body{{font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
-  color:var(--ink);background:#fff;max-width:920px;margin:0 auto;padding:32px 28px}}
-.mono,.num{{font-family:ui-monospace,"Cascadia Mono","SF Mono",Menlo,Consolas,monospace}}
-.small{{font-size:12px}}.muted{{color:var(--muted)}}
-header{{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;
-  border-bottom:3px double var(--ink);padding-bottom:18px;margin-bottom:22px}}
-.eyebrow{{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}}
-h1{{font-size:22px;margin-top:2px}} h1 .mono{{font-size:19px}}
-h2{{font-size:12px;letter-spacing:.14em;text-transform:uppercase;
-  margin:26px 0 8px;color:var(--muted)}}
-.stamp{{border:3px solid var(--stamp);color:var(--stamp);border-radius:8px;
-  padding:8px 16px;text-align:center;transform:rotate(-4deg);flex-shrink:0;
-  font-weight:800;letter-spacing:.12em;font-size:15px;max-width:230px}}
-.stamp small{{display:block;font-weight:400;letter-spacing:0;font-size:10.5px;
-  text-transform:none;margin-top:3px}}
-.fields{{display:grid;grid-template-columns:repeat(3,1fr);gap:0;border:1px solid var(--rule)}}
-.f{{padding:8px 12px;border-right:1px solid var(--rule);border-bottom:1px solid var(--rule)}}
-.f:nth-child(3n){{border-right:none}}
-.f b{{display:block;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;
-  color:var(--muted);font-weight:600}}
-table.grid{{width:100%;border-collapse:collapse;font-size:13px}}
-.grid th{{text-align:left;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;
-  color:var(--muted);border-bottom:2px solid var(--ink);padding:6px 8px}}
-.grid td{{padding:6px 8px;border-bottom:1px solid var(--rule);vertical-align:top}}
-.grid .num{{text-align:right;white-space:nowrap}}
-.grid tr.rep td{{background:#FBF4E3}}
-.narr{{max-width:360px}}
-.findings{{border:1px solid var(--rule)}}
-.finding{{padding:10px 12px;border-bottom:1px solid var(--rule)}}
-.finding:last-child{{border-bottom:none}}
-.finding-label{{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:3px}}
-.finding-value{{font-size:13px;line-height:1.5}}
-.finding-basis{{font-size:12px;line-height:1.45;color:#3B4252;margin-top:4px}}
-.ok{{color:#1E6B4E;font-weight:700}}.x{{color:#A33B2E;font-weight:700}}
-.warn{{color:#8A5A00;font-weight:700}}
-.figs{{display:flex;gap:0;border:1px solid var(--rule);margin-top:6px}}
-.figs div{{flex:1;padding:10px 14px;border-right:1px solid var(--rule)}}
-.figs div:last-child{{border-right:none}}
-.figs b{{display:block;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;
-  color:var(--muted);font-weight:600}}
-.figs span{{font-size:16px}}
-.rationale{{background:var(--faint);border-left:3px solid var(--stamp);
-  padding:12px 14px;margin-top:6px}}
-ul.pts{{margin:4px 0 0 18px}} ul.pts li{{padding:2px 0}}
-footer{{margin-top:30px;border-top:1px dashed var(--ink);padding-top:12px;
-  font-size:11.5px;color:var(--muted)}}
-footer .mono{{word-break:break-all;color:var(--ink)}}
-@media print{{body{{padding:0}}.stamp{{transform:rotate(-4deg)}}}}
+{report_css(colour)}
+{_DETAILED_CSS}
 </style></head><body>
 <header>
   <div>
     <div class="eyebrow">{_esc(report.get('bank_name') or 'PrefectOS')} · Governed loan document processing</div>
-    <h1>{_esc(doc_title)} — {_esc(job.loan_label)} · <span class="mono">{_esc(applicant)}</span></h1>
-    <div class="small muted">Generated {_fmt_dt(report.get('generated_at', ''))}
+    <h1>{_esc(doc_title)}</h1>
+    <div class="sub"><b>Detailed report</b> · {_esc(job.loan_label)}
+      · <span class="mono">{_esc(applicant)}</span></div>
+    <div class="small muted">{_esc(report_date)} · Generated {_fmt_dt(report.get('generated_at', ''))}
       · Job <span class="mono">{_esc(job.job_id)}</span>
       · Processed in {_esc(fmt_duration(report.get('elapsed_s')))}
       · {_esc(fmt_cost(report.get('cost_usd')))}</div>
@@ -1858,12 +1890,8 @@ footer .mono{{word-break:break-all;color:var(--ink)}}
   <div class="f"><b>Confidence</b>{_esc(a["confidence"] or "—")}</div>
   <div class="f"><b>Documents</b><span class="mono">{report['documents_processed']}</span> processed
     · <span class="mono">{report['documents_failed']}</span> unreadable</div>
-  <div class="f"><b>Agents</b><span class="mono">{len(report.get('agents') or [])}</span> ·
-    {_esc(', '.join(ag['label'] for ag in (report.get('agents') or [])))}</div>
-  <div class="f"><b>Model</b><span class="mono">{_esc(report.get('model', ''))}</span></div>
-  <div class="f"><b>Processing time</b><span class="mono">{_esc(fmt_duration(report.get('elapsed_s')))}</span></div>
-  <div class="f"><b>Per document</b><span class="mono">{_esc(fmt_duration(
-      (report.get('elapsed_s') or 0) / max(len(job.docs), 1)))}</span> average</div>
+  <div class="f"><b>Report date</b>{_esc(report_date)}</div>
+  <div class="f"><b>Report score</b>{_esc(R.score_text(score))}</div>
   <div class="f" style="grid-column:1/-1;border-bottom:none"><b>Input path</b>
     <span class="mono small">{_esc(job.input_path)}</span></div>
 </div>
@@ -1901,7 +1929,7 @@ footer .mono{{word-break:break-all;color:var(--ink)}}
 <tbody>{agent_rows}</tbody></table>
 
 <footer>
-  <b>{_esc(report.get('bank_name') or 'PrefectOS')}</b> — {_esc(job.loan_label)} {_esc(doc_title.lower())}, generated {_fmt_dt(report.get('generated_at', ''))}. For internal credit
+  <b>{_esc(report.get('bank_name') or 'PrefectOS')}</b> — {_esc(doc_title)} (Detailed, {_esc(job.loan_label)}), generated {_fmt_dt(report.get('generated_at', ''))}. For internal credit
   review only.<br>
   Report SHA-256: <span class="mono">{payload_sha}</span><br>
   Written to <span class="mono">{_esc(job.run_dir or job.output_path)}</span> alongside
