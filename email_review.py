@@ -467,7 +467,7 @@ def _config_path() -> Path:
 
 
 def _templates_path() -> Path:
-    cfg = json.loads(_config_path().read_text())
+    cfg = json.loads(_config_path().read_text(encoding="utf-8"))
     return Path(cfg.get("templates_file") or "doc_templates.json")
 
 
@@ -578,7 +578,7 @@ def test_mailbox(body: dict = Body(...)):
 @router.get("/templates")
 def get_templates():
     try:
-        return json.loads(_templates_path().read_text())
+        return json.loads(_templates_path().read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise HTTPException(404, "doc_templates.json not found")
 

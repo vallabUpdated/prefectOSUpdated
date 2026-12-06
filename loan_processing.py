@@ -52,6 +52,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import doc_text
+from batch_ingest import report_i18n as _ri18n
+from batch_ingest.report_i18n import L, LH
+
 from core.config import (log, AGENTS_DIR, LLM_PROVIDER, OLLAMA_BASE_URL,
                          WORKER_MODEL)
 
@@ -133,6 +137,117 @@ LOAN_TYPES: list[dict[str, str]] = [
     {"id": "mortgage", "label": "Mortgage Loan", "icon": "M", "domain": "loan"},
     {"id": "personal", "label": "Personal Loan", "icon": "P", "domain": "loan"},
 ]
+
+# ── European Union products ──────────────────────────────────────────────────
+# Same engine, EU rule set. The criteria below state what EU-level law requires
+# of every lender (Mortgage Credit Directive 2014/17/EU, Consumer Credit
+# Directive (EU) 2023/2225, EBA Guidelines on loan origination and monitoring
+# EBA/GL/2020/06). EU law sets NO single DSTI or LTV figure — those limits are
+# set by each Member State and by the lender — so the numbers come from the
+# policy pack named in "policy_path" below (clauses + rules.json), where a
+# credit officer can read and change them. The figures quoted in the prompts
+# are that pack's defaults, repeated so a run without the pack still has them.
+EU_POLICY_ROOT = "demo_kit/loan_kit/policy_eu"
+
+_EU_TAIL = """
+For every document in the set:
+  - identify the document type and who it belongs to,
+  - pull out the figures and dates that matter for this decision (amounts are
+    in EUR),
+  - flag anything missing, expired, inconsistent, or altered.
+
+Then assess eligibility against the criteria above and return one of
+ELIGIBLE / NOT_ELIGIBLE / NEEDS_REVIEW, with the specific evidence behind it and
+the rule each finding rests on. Never invent a value that is not in the
+documents - say what is missing instead. Do not use health data or any other
+special-category personal data in the assessment, even if a document shows it.
+"""
+
+DEFAULT_PROMPTS.update({
+    "eu_home": (
+        "You are assessing a HOME LOAN (residential mortgage credit to a "
+        "consumer) application in the EUROPEAN UNION from the supplied document "
+        "set.\n\n"
+        "Rules applied: Mortgage Credit Directive 2014/17/EU (MCD); EBA "
+        "Guidelines on loan origination and monitoring (EBA/GL/2020/06); the "
+        "lender's credit policy for the DSTI and LTV limits, which EU law leaves "
+        "to Member States and lenders.\n\n"
+        "Eligibility criteria:\n"
+        "  - Creditworthiness: income and regular expenses are evidenced by "
+        "documents (payslips, bank statements) and verified, and the assessment "
+        "does not rest on the property rising in value (MCD Art. 18 and 20).\n"
+        "  - Affordability: DSTI - total monthly debt service to net monthly "
+        "income - at or below the policy ceiling (35% up to EUR 4,000 net, 40% "
+        "above), and still serviceable if the borrowing rate rises by 2 "
+        "percentage points (EBA/GL/2020/06, sensitivity analysis).\n"
+        "  - Security: loan-to-value at or below the policy ceiling (90% for "
+        "loans up to EUR 300,000, 80% above), on a valuation by a competent "
+        "valuer who is independent of the sale and of the credit decision (MCD "
+        "Art. 19).\n"
+        "  - Pre-contractual information: a European Standardised Information "
+        "Sheet (ESIS) stating the APRC and the total amount to be repaid was "
+        "issued, and the borrower had at least 7 days to reflect before being "
+        "bound (MCD Art. 14).\n"
+        "  - Credit history: the credit register / database report shows no "
+        "unresolved arrears or default.\n"
+        "  - Customer due diligence: a valid, unexpired identity document, proof "
+        "of address, and documented source of funds for the borrower's own "
+        "contribution (EU anti-money-laundering rules).\n"
+        + _EU_TAIL
+    ),
+    "eu_consumer": (
+        "You are assessing a CONSUMER LOAN (unsecured personal credit) "
+        "application in the EUROPEAN UNION from the supplied document set.\n\n"
+        "Rules applied: Consumer Credit Directive (EU) 2023/2225 (CCD2), which "
+        "applies from 20 November 2026 and covers credit up to EUR 100,000; EBA "
+        "Guidelines on loan origination and monitoring (EBA/GL/2020/06); the "
+        "lender's credit policy for the DSTI limit, which EU law does not fix.\n\n"
+        "Eligibility criteria:\n"
+        "  - Creditworthiness: a thorough assessment on relevant and accurate "
+        "information about income and expenses, evidenced by documents; credit is "
+        "granted only where repayment is likely (CCD2 Art. 18).\n"
+        "  - Affordability: DSTI - all monthly credit instalments including this "
+        "one, to net monthly income - at or below the policy ceiling (30% up to "
+        "EUR 3,000 net, 35% above).\n"
+        "  - Pre-contractual information: a Standard European Consumer Credit "
+        "Information (SECCI) form stating the APR and the total amount payable "
+        "was given before the agreement, and it states the 14-day right of "
+        "withdrawal.\n"
+        "  - Credit history: the credit register / database report shows no "
+        "unresolved arrears, and the existing credit it lists matches what the "
+        "applicant declared.\n"
+        "  - Customer due diligence: a valid, unexpired identity document and "
+        "proof of address.\n"
+        "  - Salary credits in the bank statement match the payslips.\n\n"
+        "If the outcome is a refusal, say so plainly and list the reasons: the "
+        "consumer must be told, and may ask for a human review where the "
+        "assessment used automated processing.\n"
+        + _EU_TAIL
+    ),
+})
+
+LOAN_TYPES += [
+    {"id": "eu_home",     "label": "Home Loan (EU)",     "icon": "E", "domain": "loan",
+     "policy_path": EU_POLICY_ROOT + "/mortgage_credit"},
+    {"id": "eu_consumer", "label": "Consumer Loan (EU)", "icon": "C", "domain": "loan",
+     "policy_path": EU_POLICY_ROOT + "/consumer_credit"},
+]
+
+
+def type_policy_path(type_id: str) -> str:
+    """The rule book a product carries with it, if it has one and it exists.
+
+    A product bound to a jurisdiction must not be assessed against another
+    jurisdiction's manual, so this wins over the workspace-wide pack set in
+    Settings. Returns "" for products without one.
+    """
+    spec = next((t for t in LOAN_TYPES if t["id"] == type_id), None) or {}
+    rel = spec.get("policy_path") or ""
+    if not rel:
+        return ""
+    p = Path(__file__).resolve().parent / rel
+    return str(p) if p.is_dir() else ""
+
 
 # ── Account processing ───────────────────────────────────────────────────────
 # Same engine, different document sets. CSV statement exports are parsed and
@@ -306,7 +421,10 @@ TEXT_SUFFIXES  = {".txt", ".md", ".json", ".csv", ".log", ".eml", ".htm", ".html
 PDF_SUFFIXES   = {".pdf"}
 DOCX_SUFFIXES  = {".docx"}
 EXCEL_SUFFIXES = {".xlsx", ".xls"}
-SUPPORTED = TEXT_SUFFIXES | PDF_SUFFIXES | DOCX_SUFFIXES | EXCEL_SUFFIXES
+# Scans and photographs are read by OCR (doc_text.py). They are accepted only when
+# OCR is installed on this machine — otherwise they stay "unsupported", as before.
+IMAGE_SUFFIXES = doc_text.IMAGE_SUFFIXES if doc_text.ocr_available() else set()
+SUPPORTED = TEXT_SUFFIXES | PDF_SUFFIXES | DOCX_SUFFIXES | EXCEL_SUFFIXES | IMAGE_SUFFIXES
 
 SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".idea", ".vscode"}
 
@@ -348,13 +466,27 @@ def extract_text(path: Path) -> tuple[str, str]:
                     return "", ("no PDF reader installed — "
                                 "pip install pdfplumber (or pypdf)")
                 reader = PdfReader(str(path))
-                return "\n\n".join((pg.extract_text() or "") for pg in reader.pages), ""
+                text = "\n\n".join((pg.extract_text() or "") for pg in reader.pages)
+                if doc_text.is_indic(text):
+                    return doc_text.read_indic_pdf(path)
+                return text, ""
             with pdfplumber.open(str(path)) as pdf:
                 pages = [(pg.extract_text() or "") for pg in pdf.pages]
             text = "\n\n".join(pages).strip()
             if not text:
-                return "", "PDF has no extractable text layer (scanned image?)"
+                # a scan: no text layer at all — OCR it if OCR is installed
+                ocr, why = doc_text.ocr_pdf(path)
+                if ocr:
+                    return ocr, ""
+                return "", f"PDF has no extractable text layer (scanned image?) — {why}"
+            if doc_text.is_indic(text):
+                # Kannada and other Indic scripts: the glyph-by-glyph reader above
+                # scrambles them, so re-read with one that does not (see doc_text.py)
+                return doc_text.read_indic_pdf(path)
             return text, ""
+
+        if suffix in doc_text.IMAGE_SUFFIXES:
+            return doc_text.ocr_image(path)
 
         if suffix in DOCX_SUFFIXES:
             try:
@@ -636,7 +768,8 @@ def _exception_message(job: "LoanJob", entry: dict) -> str:
                 f"OPERATOR PROMPT:\n{job.prompt}\n\n"
                 f"No deterministic parser matched this document's layout, so it "
                 f"is given to you in full.\n\n"
-                f"--- DOCUMENT: {entry['document']} ---\n{entry['full_text']}")
+                f"--- DOCUMENT: {entry['document']} ---\n{entry['full_text']}"
+                + doc_text.language_note(entry["full_text"]))
     return (f"MODE: DOCUMENT\n\n"
             f"OPERATOR PROMPT:\n{job.prompt}\n\n"
             f"A deterministic parser read this document and reconciled every "
@@ -681,7 +814,8 @@ def _document_message(job: "LoanJob", doc: "DocResult", body: str,
             f"OPERATOR PROMPT:\n{job.prompt}\n\n"
             f"PLAN FOR THIS DOCUMENT:\n{json.dumps(entry, indent=2)}\n\n"
             f"--- DOCUMENT: {doc.name} ---\n{body}"
-            + ("\n\n[document truncated for length]" if truncated else ""))
+            + ("\n\n[document truncated for length]" if truncated else "")
+            + doc_text.language_note(body))
 
 
 def _assessment_message(job: "LoanJob", findings: list[dict],
@@ -934,7 +1068,7 @@ def start_job(loan_type: str, input_path: str, output_path: str,
 
     # A configured pack must exist before the run starts — failing here is a
     # form error the operator can fix, rather than a silent miss mid-run.
-    policy_path = (policy_path or "").strip()
+    policy_path = type_policy_path(loan_type) or (policy_path or "").strip()
     if policy_path and not Path(policy_path).expanduser().exists():
         raise LoanConfigError(f"Policy pack not found: {policy_path}")
 
@@ -1739,11 +1873,11 @@ def _render_html(job: LoanJob, report: dict) -> str:
         cls = {"met": "ok", "not_met": "x"}.get(status, "warn")
         mark = {"met": "✓ met", "not_met": "✗ not met"}.get(status, "◦ unverified")
         crit_rows += (f"<tr><td>{_esc(c.get('criterion'))}</td>"
-                      f"<td><span class='{cls}'>{mark}</span></td>"
+                      f"<td><span class='{cls}'>{L(mark)}</span></td>"
                       f"<td class='narr small'>{_esc(c.get('evidence')) or '—'}</td></tr>")
-    crit_block = (f"<h2>{'Checks' if job.domain == 'account' else 'Eligibility criteria'} ({len(a['checks'])})</h2>"
-                  f"<table class='grid'><thead><tr><th>Criterion</th><th>Status</th>"
-                  f"<th>Evidence</th></tr></thead><tbody>{crit_rows}</tbody></table>"
+    crit_block = (f"<h2>{L('Checks' if job.domain == 'account' else 'Eligibility criteria')} ({len(a['checks'])})</h2>"
+                  f"<table class='grid'><thead><tr><th>{L('Criterion')}</th><th>{L('Status')}</th>"
+                  f"<th>{L('Evidence')}</th></tr></thead><tbody>{crit_rows}</tbody></table>"
                   ) if crit_rows else ""
 
     # ── reported figures (account work answers with these) ──────────────────
@@ -1754,20 +1888,20 @@ def _render_html(job: LoanJob, report: dict) -> str:
             f"<td class='num'>{_esc(f.get('value'))}</td>"
             f"<td class='narr small'>{_esc(f.get('basis')) or '—'}</td></tr>"
             for f in findings)
-        findings_block = (f"<h2>Findings ({len(findings)})</h2>"
-                          f"<table class='grid'><thead><tr><th>Item</th>"
-                          f"<th style='text-align:right'>Value</th><th>Basis</th>"
+        findings_block = (f"<h2>{L('Findings')} ({len(findings)})</h2>"
+                          f"<table class='grid'><thead><tr><th>{L('Item')}</th>"
+                          f"<th style='text-align:right'>{L('Value')}</th><th>{L('Basis')}</th>"
                           f"</tr></thead><tbody>{find_rows}</tbody></table>")
     elif findings:
         items = "".join(
             f"<div class='finding'>"
             f"<div class='finding-label'>{_esc(f.get('label'))}</div>"
             f"<div class='finding-value'>{_esc(f.get('value'))}</div>"
-            + (f"<div class='finding-basis'><span class='muted'>Basis</span> "
+            + (f"<div class='finding-basis'><span class='muted'>{L('Basis')}</span> "
                f"{_esc(f.get('basis'))}</div>" if f.get("basis") else "")
             + "</div>"
             for f in findings)
-        findings_block = (f"<h2>Findings ({len(findings)})</h2>"
+        findings_block = (f"<h2>{L('Findings')} ({len(findings)})</h2>"
                           f"<div class='findings'>{items}</div>")
     else:
         findings_block = ""
@@ -1777,7 +1911,7 @@ def _render_html(job: LoanJob, report: dict) -> str:
     for d in job.docs:
         if d.status == "failed":
             doc_rows += (f"<tr class='rep'><td class='mono small'>{_esc(d.name)}</td>"
-                         f"<td colspan='2'><span class='x'>unreadable</span></td>"
+                         f"<td colspan='2'><span class='x'>{L('unreadable')}</span></td>"
                          f"<td class='narr small'>{_esc(d.error)}</td>"
                          f"<td class='num'>—</td></tr>")
             continue
@@ -1796,13 +1930,13 @@ def _render_html(job: LoanJob, report: dict) -> str:
     # ── list sections ───────────────────────────────────────────────────────
     def list_block(title: str, items: list, cls: str = "") -> str:
         rows = "".join(f"<li class='{cls}'>{_esc(i)}</li>" for i in (items or []))
-        return f"<h2>{title} ({len(items or [])})</h2><ul class='pts'>{rows}</ul>" if rows else ""
+        return f"<h2>{L(title)} ({len(items or [])})</h2><ul class='pts'>{rows}</ul>" if rows else ""
 
     plan = report.get("plan") or {}
     plan_block = ""
     if plan:
         plan_block = (
-            f"<h2>Processing plan · Planning Agent</h2>"
+            f"<h2>{L('Processing plan · Planning Agent')}</h2>"
             f"<p class='small'>{_esc(plan.get('applicant_file_summary'))}</p>"
             + list_block("Watch-for signals", plan.get("watch_for") or [])
             + list_block("Expected but absent", plan.get("missing_expected") or [])
@@ -1818,19 +1952,18 @@ def _render_html(job: LoanJob, report: dict) -> str:
         rows = "".join(
             f"<tr><td>{_esc(c['criterion'])}</td>"
             f"<td><span class='{'ok' if c['status'] == 'met' else 'x' if c['status'] == 'not_met' else 'muted'}'>"
-            f"{_esc(c['status'])}</span></td>"
+            f"{L(c['status'])}</span></td>"
             f"<td class='narr small'>{_esc(c['evidence'])}</td>"
             f"<td class='mono small'>{_esc(c['policy_source'])} {_esc(c['clause'])}</td></tr>"
             for c in coded_checks)
         decided = sum(1 for c in coded_checks if c["status"] in ("met", "not_met"))
         policy_block += (
-            f"<h2>Policy thresholds applied in code ({decided} of "
-            f"{len(coded_checks)} decided)</h2>"
-            f"<p class='small muted'>Bands selected from the policy and compared "
-            f"against the parsed figures by the pipeline — no model arithmetic. "
-            f"The agent was given these as settled.</p>"
-            f"<table class='grid'><thead><tr><th>Criterion</th><th>Status</th>"
-            f"<th>Basis</th><th>Clause</th></tr></thead><tbody>{rows}</tbody></table>")
+            f"<h2>{L('Policy thresholds applied in code ({0} of {1} decided)', decided, len(coded_checks))}</h2>"
+            f"<p class='small muted'>"
+            + L("Bands selected from the policy and compared against the parsed figures by the "
+                "pipeline — no model arithmetic. The agent was given these as settled.")
+            + f"</p><table class='grid'><thead><tr><th>{L('Criterion')}</th><th>{L('Status')}</th>"
+            f"<th>{L('Basis')}</th><th>{L('Clause')}</th></tr></thead><tbody>{rows}</tbody></table>")
 
     if job.policy_citations:
         rec = job.policy_record or {}
@@ -1842,14 +1975,14 @@ def _render_html(job: LoanJob, report: dict) -> str:
             for c in job.policy_citations
         )
         policy_block += (
-            f"<h2>Credit policy retrieved ({len(job.policy_citations)} clauses)</h2>"
-            f"<p class='small muted'>Retrieved from the bank's policy pack and "
-            f"supplied to the Processing Agent for this assessment — "
-            f"{rec.get('chunks_in_pack', 0):,} clauses in the pack, "
-            f"{rec.get('retrieve_ms', 0):.0f} ms, query "
-            f"<span class='mono'>{_esc((rec.get('query_sha256') or '')[:12])}</span>.</p>"
-            f"<table class='grid'><thead><tr><th>Source</th><th>Clause</th>"
-            f"<th>Opening</th><th style='text-align:right'>Score</th></tr></thead>"
+            f"<h2>{L('Credit policy retrieved ({0} clauses)', len(job.policy_citations))}</h2>"
+            f"<p class='small muted'>"
+            + L("Retrieved from the bank's policy pack and supplied to the Processing Agent for this "
+                "assessment — {0} clauses in the pack, {1} ms, query",
+                f"{rec.get('chunks_in_pack', 0):,}", f"{rec.get('retrieve_ms', 0):.0f}")
+            + f" <span class='mono'>{_esc((rec.get('query_sha256') or '')[:12])}</span>.</p>"
+            f"<table class='grid'><thead><tr><th>{L('Source')}</th><th>{L('Clause')}</th>"
+            f"<th>{L('Opening')}</th><th style='text-align:right'>{L('Score')}</th></tr></thead>"
             f"<tbody>{pol_rows}</tbody></table>")
 
     agent_rows = "".join(
@@ -1861,52 +1994,115 @@ def _render_html(job: LoanJob, report: dict) -> str:
         for ag in (report.get("agents") or [])
     )
 
+    # Kannada wording for the fixed labels comes from batch_ingest/report_i18n.py (L / LH);
+    # the reader flips language with the switch at the top of the report.
+    title_kn = f"{_ri18n.kn_text(doc_title)} — {job.loan_label} · {applicant}"
+    written_to = LH(
+        "Written to {0} alongside {1}, {2} and the per-document findings under {3}. This report is "
+        "generated deterministically from the sealed JSON — regenerate it at any time from that file.",
+        f'<span class="mono">{_esc(job.run_dir or job.output_path)}</span>',
+        '<span class="mono">eligibility_report.json</span>',
+        '<span class="mono">processing_plan.json</span>',
+        '<span class="mono">documents/</span>')
+
     return f"""<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8">
+<html lang="en"{_ri18n.title_attr(title_kn)}><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{_esc(doc_title)} — Detailed · {_esc(job.loan_label)} · {_esc(applicant)} · {_esc(report_date)}</title>
 <style>
-{report_css(colour)}
-{_DETAILED_CSS}
-</style></head><body>
+:root{{--ink:#1B2431;--rule:#D5DDE9;--faint:#F3F6FA;--muted:#66707F;--stamp:{colour}}}
+*{{box-sizing:border-box;margin:0}}
+body{{font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  color:var(--ink);background:#fff;max-width:920px;margin:0 auto;padding:32px 28px}}
+.mono,.num{{font-family:ui-monospace,"Cascadia Mono","SF Mono",Menlo,Consolas,monospace}}
+.small{{font-size:12px}}.muted{{color:var(--muted)}}
+header{{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;
+  border-bottom:3px double var(--ink);padding-bottom:18px;margin-bottom:22px}}
+.eyebrow{{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}}
+h1{{font-size:22px;margin-top:2px}} h1 .mono{{font-size:19px}}
+h2{{font-size:12px;letter-spacing:.14em;text-transform:uppercase;
+  margin:26px 0 8px;color:var(--muted)}}
+.stamp{{border:3px solid var(--stamp);color:var(--stamp);border-radius:8px;
+  padding:8px 16px;text-align:center;transform:rotate(-4deg);flex-shrink:0;
+  font-weight:800;letter-spacing:.12em;font-size:15px;max-width:230px}}
+.stamp small{{display:block;font-weight:400;letter-spacing:0;font-size:10.5px;
+  text-transform:none;margin-top:3px}}
+.fields{{display:grid;grid-template-columns:repeat(3,1fr);gap:0;border:1px solid var(--rule)}}
+.f{{padding:8px 12px;border-right:1px solid var(--rule);border-bottom:1px solid var(--rule)}}
+.f:nth-child(3n){{border-right:none}}
+.f b{{display:block;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--muted);font-weight:600}}
+table.grid{{width:100%;border-collapse:collapse;font-size:13px}}
+.grid th{{text-align:left;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--muted);border-bottom:2px solid var(--ink);padding:6px 8px}}
+.grid td{{padding:6px 8px;border-bottom:1px solid var(--rule);vertical-align:top}}
+.grid .num{{text-align:right;white-space:nowrap}}
+.grid tr.rep td{{background:#FBF4E3}}
+.narr{{max-width:360px}}
+.findings{{border:1px solid var(--rule)}}
+.finding{{padding:10px 12px;border-bottom:1px solid var(--rule)}}
+.finding:last-child{{border-bottom:none}}
+.finding-label{{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:3px}}
+.finding-value{{font-size:13px;line-height:1.5}}
+.finding-basis{{font-size:12px;line-height:1.45;color:#3B4252;margin-top:4px}}
+.ok{{color:#1E6B4E;font-weight:700}}.x{{color:#A33B2E;font-weight:700}}
+.warn{{color:#8A5A00;font-weight:700}}
+.figs{{display:flex;gap:0;border:1px solid var(--rule);margin-top:6px}}
+.figs div{{flex:1;padding:10px 14px;border-right:1px solid var(--rule)}}
+.figs div:last-child{{border-right:none}}
+.figs b{{display:block;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--muted);font-weight:600}}
+.figs span{{font-size:16px}}
+.rationale{{background:var(--faint);border-left:3px solid var(--stamp);
+  padding:12px 14px;margin-top:6px}}
+ul.pts{{margin:4px 0 0 18px}} ul.pts li{{padding:2px 0}}
+footer{{margin-top:30px;border-top:1px dashed var(--ink);padding-top:12px;
+  font-size:11.5px;color:var(--muted)}}
+footer .mono{{word-break:break-all;color:var(--ink)}}
+@media print{{body{{padding:0}}.stamp{{transform:rotate(-4deg)}}}}
+{_ri18n.CSS}</style></head><body>
+{_ri18n.SWITCH}
 <header>
   <div>
-    <div class="eyebrow">{_esc(report.get('bank_name') or 'PrefectOS')} · Governed loan document processing</div>
-    <h1>{_esc(doc_title)}</h1>
-    <div class="sub"><b>Detailed report</b> · {_esc(job.loan_label)}
-      · <span class="mono">{_esc(applicant)}</span></div>
-    <div class="small muted">{_esc(report_date)} · Generated {_fmt_dt(report.get('generated_at', ''))}
-      · Job <span class="mono">{_esc(job.job_id)}</span>
-      · Processed in {_esc(fmt_duration(report.get('elapsed_s')))}
+    <div class="eyebrow">{_esc(report.get('bank_name') or 'PrefectOS')} · {L('Governed loan document processing')}</div>
+    <h1>{L(doc_title)} — {_esc(job.loan_label)} · <span class="mono">{_esc(applicant)}</span></h1>
+    <div class="small muted">{L('Generated')} {_fmt_dt(report.get('generated_at', ''))}
+      · {L('Job')} <span class="mono">{_esc(job.job_id)}</span>
+      · {L('Processed in')} {_esc(fmt_duration(report.get('elapsed_s')))}
       · {_esc(fmt_cost(report.get('cost_usd')))}</div>
   </div>
-  <div class="stamp">{_esc(stamp_text)}<small>{_esc(stamp_sub)}</small></div>
+  <div class="stamp">{L(stamp_text)}<small>{L(stamp_sub)}</small></div>
 </header>
+{_ri18n.NOTE}
 
-<h2>Applicant file</h2>
+<h2>{L('Applicant file')}</h2>
 <div class="fields">
-  <div class="f"><b>Loan product</b>{_esc(job.loan_label)}</div>
-  <div class="f"><b>Applicant</b>{_esc(applicant)}</div>
-  <div class="f"><b>Confidence</b>{_esc(a["confidence"] or "—")}</div>
-  <div class="f"><b>Documents</b><span class="mono">{report['documents_processed']}</span> processed
-    · <span class="mono">{report['documents_failed']}</span> unreadable</div>
-  <div class="f"><b>Report date</b>{_esc(report_date)}</div>
-  <div class="f"><b>Report score</b>{_esc(R.score_text(score))}</div>
-  <div class="f" style="grid-column:1/-1;border-bottom:none"><b>Input path</b>
+  <div class="f"><b>{L('Loan product')}</b>{_esc(job.loan_label)}</div>
+  <div class="f"><b>{L('Applicant')}</b>{_esc(applicant)}</div>
+  <div class="f"><b>{L('Confidence')}</b>{L(a["confidence"] or "—")}</div>
+  <div class="f"><b>{L('Documents')}</b><span class="mono">{report['documents_processed']}</span> {L('processed')}
+    · <span class="mono">{report['documents_failed']}</span> {L('unreadable')}</div>
+  <div class="f"><b>{L('Agents')}</b><span class="mono">{len(report.get('agents') or [])}</span> ·
+    {_esc(', '.join(ag['label'] for ag in (report.get('agents') or [])))}</div>
+  <div class="f"><b>{L('Model')}</b><span class="mono">{_esc(report.get('model', ''))}</span></div>
+  <div class="f"><b>{L('Processing time')}</b><span class="mono">{_esc(fmt_duration(report.get('elapsed_s')))}</span></div>
+  <div class="f"><b>{L('Per document')}</b><span class="mono">{_esc(fmt_duration(
+      (report.get('elapsed_s') or 0) / max(len(job.docs), 1)))}</span> {L('average')}</div>
+  <div class="f" style="grid-column:1/-1;border-bottom:none"><b>{L('Input path')}</b>
     <span class="mono small">{_esc(job.input_path)}</span></div>
 </div>
 
-<h2>{_esc(verdict_word)}</h2>
+<h2>{L(verdict_word)}</h2>
 <div class="figs">
-  <div><b>{_esc(verdict_word)}</b><span class="mono">{_esc(decision)}</span></div>
-  <div><b>Checks met</b><span class="mono">{sum(
+  <div><b>{L(verdict_word)}</b><span class="mono">{L(decision)}</span></div>
+  <div><b>{L('Checks met')}</b><span class="mono">{sum(
       1 for c in (a["checks"]) if isinstance(c, dict)
       and c.get('status') == 'met')}/{len(a["checks"])}</span></div>
-  <div><b>Missing documents</b><span class="mono">{len(a["missing_documents"])}</span></div>
-  <div><b>Risk flags</b><span class="mono">{len(a["risk_flags"])}</span></div>
+  <div><b>{L('Missing documents')}</b><span class="mono">{len(a["missing_documents"])}</span></div>
+  <div><b>{L('Risk flags')}</b><span class="mono">{len(a["risk_flags"])}</span></div>
 </div>
-<div class="rationale">{_esc(a["rationale"]
-    or report.get("assessment_text") or 'No rationale was returned.')}</div>
+<div class="rationale">{_esc(a["rationale"] or report.get("assessment_text") or "")
+    or L('No rationale was returned.')}</div>
 
 {findings_block}
 {crit_block}
@@ -1914,28 +2110,24 @@ def _render_html(job: LoanJob, report: dict) -> str:
 {list_block("Risk flags", a["risk_flags"])}
 {list_block("Next steps", a["next_steps"])}
 
-<h2>Documents processed ({len(job.docs)})</h2>
-<table class="grid"><thead><tr><th>Document</th><th>Type</th><th>Relevance</th>
-<th>Key facts</th></tr></thead>
+<h2>{L('Documents processed')} ({len(job.docs)})</h2>
+<table class="grid"><thead><tr><th>{L('Document')}</th><th>{L('Type')}</th><th>{L('Relevance')}</th>
+<th>{L('Key facts')}</th></tr></thead>
 <tbody>{doc_rows}</tbody></table>
 
 {plan_block}
 
 {policy_block}
 
-<h2>Agents ({len(report.get('agents') or [])} of {MAX_AGENTS_PER_JOB})</h2>
-<table class="grid"><thead><tr><th>Agent</th><th>Role</th><th>Role card</th><th>Model</th>
-<th style="text-align:right">Calls</th></tr></thead>
+<h2>{L('Agents ({0} of {1})', len(report.get('agents') or []), MAX_AGENTS_PER_JOB)}</h2>
+<table class="grid"><thead><tr><th>{L('Agent')}</th><th>{L('Role')}</th><th>{L('Role card')}</th><th>{L('Model')}</th>
+<th style="text-align:right">{L('Calls')}</th></tr></thead>
 <tbody>{agent_rows}</tbody></table>
 
 <footer>
-  <b>{_esc(report.get('bank_name') or 'PrefectOS')}</b> — {_esc(doc_title)} (Detailed, {_esc(job.loan_label)}), generated {_fmt_dt(report.get('generated_at', ''))}. For internal credit
-  review only.<br>
-  Report SHA-256: <span class="mono">{payload_sha}</span><br>
-  Written to <span class="mono">{_esc(job.run_dir or job.output_path)}</span> alongside
-  <span class="mono">eligibility_report.json</span>,
-  <span class="mono">processing_plan.json</span> and the per-document findings under
-  <span class="mono">documents/</span>. This report is generated deterministically from
-  the sealed JSON — regenerate it at any time from that file.
+  <b>{_esc(report.get('bank_name') or 'PrefectOS')}</b> — {_esc(job.loan_label)} {L(doc_title.lower())}, {L('generated')} {_fmt_dt(report.get('generated_at', ''))}. {L('For internal credit review only.')}<br>
+  {L('Report SHA-256:')} <span class="mono">{payload_sha}</span><br>
+  {written_to}
 </footer>
+{_ri18n.SCRIPT}
 </body></html>"""
