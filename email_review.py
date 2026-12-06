@@ -415,26 +415,31 @@ def process_intake(intake_id: str, approver: str = "unknown",
 
 
 @router.get("/intake/{intake_id}/report")
-def intake_report(intake_id: str, kind: str = "html"):
-    """The engine's eligibility report for a processed intake, served from
-    the intake's own run folder (independent of the engine's job cache)."""
+def intake_report(intake_id: str, kind: str = "html", variant: str = "detailed"):
+    """The engine's report for a processed intake, served from the intake's own
+    run folder (independent of the engine's job cache).
+    kind=html|pdf|json|md; variant=detailed|summary applies to html and pdf."""
+    import loan_reports
     try:
         m = store.manifest(intake_id)
     except KeyError:
         raise HTTPException(404, "unknown intake")
     kind = (kind or "html").lower()
-    media = {"html": "text/html", "md": "text/markdown", "json": "application/json"}
+    variant = (variant or "detailed").lower()
+    media = loan_reports.MEDIA_TYPES
     if kind not in media:
-        raise HTTPException(400, "kind must be html, md or json")
+        raise HTTPException(400, "kind must be html, pdf, md or json")
+    if variant not in loan_reports.VARIANTS:
+        raise HTTPException(400, "variant must be detailed or summary")
     if not m.get("run_dir"):
         raise HTTPException(404, "intake has not been processed")
-    path = Path(m["run_dir"]) / f"eligibility_report.{kind}"
-    if not path.exists():
+    path = loan_reports.find_report(m["run_dir"], kind, variant)
+    if not path:
         raise HTTPException(404, "report not generated yet")
     # Inline, like the loan-card reports: the HTML opens in the tab; the
     # browser still offers "save as" with a sensible name.
     return FileResponse(path, media_type=media[kind], headers={
-        "Content-Disposition": f'inline; filename="{intake_id}_report.{kind}"'})
+        "Content-Disposition": f'inline; filename="{path.name}"'})
 
 
 @router.post("/intake/{intake_id}/discard")

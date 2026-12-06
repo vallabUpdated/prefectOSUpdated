@@ -695,6 +695,7 @@ def _run_pipeline(ctx: RunContext, skip_venv: bool = True):
 # (GitHub Pages). This server is the APPLICATION only: "/" serves the React app
 # directly (AuthGate -> workspace). Legacy paths redirect to the public site so
 # old links keep working. SITE_URL is overridable for on-prem installs.
+LANDING_DIR = ROOT_DIR / "landing"
 SITE_URL = os.environ.get("PREFECTOS_SITE_URL", "https://www.prefectos.ai/launch.html")
 
 # The same two website files sit in landing/, and are also served here at
@@ -2089,19 +2090,30 @@ def loan_cancel(job_id: str):
 
 @app.route("/loan/report/<job_id>")
 def loan_report(job_id: str):
-    """Serve the generated eligibility report (html | json | md)."""
+    """Serve a generated report.
+
+    ?kind=html|pdf|json|md   &variant=detailed|summary (html and pdf only)
+    """
+    import loan_reports
     job = _loan.get_job(job_id)
     if not job:
         return jsonify({"detail": "Job not found"}), 404
     kind = (request.args.get("kind") or "html").lower()
-    mimetypes = {"html": "text/html", "json": "application/json",
-                 "md": "text/markdown"}
-    if kind not in mimetypes:
-        return jsonify({"detail": "kind must be 'html', 'json' or 'md'"}), 400
-    path = Path(job.run_dir or job.output_path) / f"eligibility_report.{kind}"
-    if not path.exists():
-        return jsonify({"detail": "Report not generated yet."}), 404
-    return send_file(path, mimetype=mimetypes[kind])
+    variant = (request.args.get("variant") or "detailed").lower()
+    if kind not in loan_reports.MEDIA_TYPES:
+        return jsonify({"detail": "kind must be 'html', 'pdf', 'json' or 'md'"}), 400
+    if variant not in loan_reports.VARIANTS:
+        return jsonify({"detail": "variant must be 'detailed' or 'summary'"}), 400
+    path = loan_reports.find_report(job.run_dir or job.output_path, kind, variant)
+    if not path:
+        detail = ("PDF report not available — check that reportlab is installed "
+                  "on the server (pip install reportlab)." if kind == "pdf"
+                  else "Report not generated yet.")
+        return jsonify({"detail": detail}), 404
+    # Inline, under the report's own name: it opens in the tab and "save as"
+    # offers e.g. Loan_Document_Processing_Report_Summary_2026-12-06.pdf.
+    return send_file(path, mimetype=loan_reports.MEDIA_TYPES[kind],
+                     download_name=path.name)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
