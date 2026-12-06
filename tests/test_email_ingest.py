@@ -765,8 +765,20 @@ def test_process_intake_runs_loan_engine_and_exposes_report(tmp_path, monkeypatc
     r = email_review.intake_detail(intake_id)["result"]
     assert r["decision"] == "ELIGIBLE" and r["tokens_in"] == 1200 and r["cost_usd"] == 0.0021
     assert str(email_review.intake_report(intake_id, kind="html").path).endswith("eligibility_report.html")
+    # a run from before the report rename has no PDF and no Summary report
     with pytest.raises(HTTPException):
         email_review.intake_report(intake_id, kind="pdf")
+    with pytest.raises(HTTPException):
+        email_review.intake_report(intake_id, kind="docx")
+    # current runs write named, date-stamped Detailed and Summary reports
+    for name in ("Loan_Document_Processing_Report_Detailed_2026-12-06.html",
+                 "Loan_Document_Processing_Report_Summary_2026-12-06.pdf"):
+        (run_dir / name).write_text("report")
+    assert str(email_review.intake_report(intake_id, kind="html").path).endswith(
+        "Report_Detailed_2026-12-06.html")
+    assert str(email_review.intake_report(
+        intake_id, kind="pdf", variant="summary").path).endswith(
+        "Report_Summary_2026-12-06.pdf")
 
     events = [json.loads(l) for l in (tmp_path / "email_audit.jsonl").read_text().splitlines()]
     assert events[-1]["event"] == "intake_processed" and events[-1]["engine"] == "loan"

@@ -520,8 +520,17 @@ export default function LoanCard({ box, actions, fxRate }) {
         )}
         {box.jobId && box.status === "completed" && (
           <>
-            <a className="lc-link-chip lc-link-chip-primary" href={`/loan/report/${box.jobId}?kind=html`} target="_blank" rel="noreferrer">
-              📄 HTML Report
+            <a className="lc-link-chip lc-link-chip-primary" href={`/loan/report/${box.jobId}?kind=html&variant=summary`} target="_blank" rel="noreferrer">
+              📋 Summary Report
+            </a>
+            <a className="lc-link-chip" href={`/loan/report/${box.jobId}?kind=pdf&variant=summary`} target="_blank" rel="noreferrer">
+              Summary PDF
+            </a>
+            <a className="lc-link-chip lc-link-chip-primary" href={`/loan/report/${box.jobId}?kind=html&variant=detailed`} target="_blank" rel="noreferrer">
+              📄 Detailed Report
+            </a>
+            <a className="lc-link-chip" href={`/loan/report/${box.jobId}?kind=pdf&variant=detailed`} target="_blank" rel="noreferrer">
+              Detailed PDF
             </a>
             <a className="lc-link-chip" href={`/loan/report/${box.jobId}?kind=md`} target="_blank" rel="noreferrer">
               📝 Markdown
